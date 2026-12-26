@@ -1,26 +1,14 @@
-databases:
-  - name: recallai-db
-    plan: basic-256mb # or 'free' for short-term testing
-    databaseName: recallai
-    user: recallai
-
 services:
   - type: web
     name: recallai-backend
     runtime: docker
-    dockerfilePath: ./backend/Dockerfile
+    dockerfilePath: ./backend/Dockerfile.render
     dockerContext: ./backend
-    plan: standard # 2 GB RAM (512 MB free/starter will OOM on PyTorch + e5-base)
+    plan: free
     healthCheckPath: /health
-    disk:
-      name: recallai-data
-      mountPath: /data
-      sizeGB: 10
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: recallai-db
-          property: connectionString
+        sync: false # Paste your Neon Postgres connection string
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
@@ -28,19 +16,15 @@ services:
       - key: TRANSCRIPTION_MODEL
         value: gemini-3-flash-preview
       - key: EMBEDDING_MODEL
-        value: intfloat/multilingual-e5-base
-      - key: EMBEDDING_DEVICE
-        value: cpu
+        value: gemini-embedding-001
       - key: CHROMA_DIR
-        value: /data/chroma
+        value: /tmp/recallai/chroma
       - key: UPLOAD_DIR
-        value: /data/uploads
+        value: /tmp/recallai/uploads
       - key: EVAL_DIR
-        value: /data/eval
-      - key: HF_HOME
-        value: /data/hf_cache
+        value: /tmp/recallai/eval
       - key: RELEVANCE_THRESHOLD
-        value: "0.68"
+        value: "0.60"
       - key: MAX_UPLOAD_MB
         value: "100"
       - key: CORS_ORIGINS

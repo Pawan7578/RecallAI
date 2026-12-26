@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Optional
@@ -63,9 +64,57 @@ class SentenceTransformerEmbeddings(Embeddings):
         return vec
 
 
+class GeminiEmbeddings(Embeddings):
+    """Lightweight Gemini Embeddings API client (no PyTorch/RAM overhead for low-memory hosts)."""
+
+    def __init__(self, model_name: str = "gemini-embedding-001", dimensions: int = 768):
+        self.model_name = model_name
+        self.dimensions = dimensions
+        self._query_cache: dict[str, list[float]] = {}
+
+    @staticmethod
+    def _normalize(vec: list[float]) -> list[float]:
+        norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+        return [x / norm for x in vec]
+
+    def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
+        from google.genai import types
+        from app.services import llm
+
+        client = llm.get_fast_client()
+        out: list[list[float]] = []
+        # Gemini embed_content accepts up to 100 texts per batch
+        for i in range(0, len(texts), 100):
+            batch = texts[i : i + 100]
+            resp = llm._with_retries(
+                lambda b=batch: client.models.embed_content(
+                    model=self.model_name,
+                    contents=b,
+                    config=types.EmbedContentConfig(task_type=task_type, output_dimensionality=self.dimensions),
+                )
+            )
+            out.extend(self._normalize(list(e.values)) for e in resp.embeddings)
+        return out
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._embed(texts, "RETRIEVAL_DOCUMENT") if texts else []
+
+    def embed_query(self, text: str) -> list[float]:
+        cached = self._query_cache.get(text)
+        if cached is not None:
+            return cached
+        vec = self._embed([text], "RETRIEVAL_QUERY")[0]
+        if len(self._query_cache) >= 256:
+            self._query_cache.pop(next(iter(self._query_cache)))
+        self._query_cache[text] = vec
+        return vec
+
+
 @lru_cache
 def get_embeddings() -> Embeddings:
     s = get_settings()
+    if "gemini" in s.embedding_model.lower():
+        return GeminiEmbeddings(s.embedding_model)
     return SentenceTransformerEmbeddings(s.embedding_model, s.embedding_device)
 
 
