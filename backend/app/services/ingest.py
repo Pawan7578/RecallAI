@@ -1,6 +1,7 @@
 """Background pipelines: YouTube download -> transcribe -> chunk -> embed -> store + crash recovery."""
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import subprocess
@@ -80,6 +81,24 @@ def run_pipeline(transcript_id: str) -> None:
         db.close()
 
 
+def _write_cookies(upload_dir: Path, stem: str, raw: str) -> tuple[Path | None, bool]:
+    """Return (cookie_file_path, should_unlink). Supports Secret Files, raw Netscape text, or base64."""
+    secret = Path("/etc/secrets/yt_cookies.txt")
+    if secret.is_file():
+        return secret, False
+    if not raw:
+        return None, False
+    text = raw.replace("\\n", "\n").replace("\r\n", "\n")
+    if "\t" not in text and not text.lstrip().startswith("#"):
+        try:
+            text = base64.b64decode(text).decode("utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+    p = upload_dir / f"{stem}.cookies.txt"
+    p.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+    return p, True
+
+
 def run_youtube_pipeline(transcript_id: str, url: str) -> None:
     """Download YouTube audio via yt-dlp, update record with title/file, then run transcription pipeline."""
     s = get_settings()
@@ -88,6 +107,7 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
     out_tmpl = str(s.upload_dir / f"{stem}.%(ext)s")
     db = SessionLocal()
     cookie_path: Path | None = None
+    unlink_cookie = False
     try:
         t = db.get(Transcript, transcript_id)
         if t is None:
@@ -101,10 +121,8 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
             "--audio-format", "m4a",
             "--max-filesize", f"{s.max_upload_mb}m",
         ]
-        if s.yt_cookies:
-            cookie_path = s.upload_dir / f"{stem}.cookies.txt"
-            cookie_text = s.yt_cookies.replace("\\n", "\n").replace("\r\n", "\n")
-            cookie_path.write_text(cookie_text.rstrip("\n") + "\n", encoding="utf-8")
+        cookie_path, unlink_cookie = _write_cookies(s.upload_dir, stem, s.yt_cookies)
+        if cookie_path is not None:
             cmd.extend(["--cookies", str(cookie_path)])
         else:
             cmd.extend([
@@ -156,7 +174,7 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
             _set(db, t, status="failed", error=msg[:1000])
         return
     finally:
-        if cookie_path is not None:
+        if unlink_cookie and cookie_path is not None:
             cookie_path.unlink(missing_ok=True)
         db.close()
 
