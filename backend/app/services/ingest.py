@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
+import shutil
 import subprocess
 import threading
 import uuid
@@ -19,6 +20,8 @@ from app.services.transcription import to_chunk_segments, transcribe_audio
 from app.services.vectorstore import build_chunk_records, get_store
 
 log = logging.getLogger(__name__)
+# Serialize yt-dlp + JS challenge solver runs so concurrent imports stay within 512MB hosts.
+_YT_DOWNLOAD_LOCK = threading.Lock()
 
 ALLOWED_AUDIO = {
     ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac",
@@ -117,6 +120,7 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
         base_cmd = [
             "yt-dlp",
             "--no-playlist",
+            *(["--no-js-runtimes", "--js-runtimes", "quickjs"] if shutil.which("qjs") else []),
             "-f", "bestaudio[ext=m4a]/bestaudio/best",
             "-x",  # extract audio (skips re-encoding when already m4a)
             "--audio-format", "m4a",
@@ -132,17 +136,18 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
                 "--add-header", "User-Agent:com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
                 "-o", out_tmpl, "--print", "title", "--print", "after_move:filepath", url,
             ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        if result.returncode != 0 and cookie_path is not None:
-            err_txt = result.stderr or result.stdout
-            if "No player URL available" in err_txt or "Requested format is not available" in err_txt:
-                log.warning("Retrying YouTube download with tv_samsung,web_safari,web clients for %s", transcript_id)
-                fallback_cmd = [
-                    *base_cmd, "--cookies", str(cookie_path),
-                    "--extractor-args", "youtube:player_client=tv_samsung,web_safari,web",
-                    "-o", out_tmpl, "--print", "title", "--print", "after_move:filepath", url,
-                ]
-                result = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=300)
+        with _YT_DOWNLOAD_LOCK:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            if result.returncode != 0 and cookie_path is not None:
+                err_txt = result.stderr or result.stdout
+                if "No player URL available" in err_txt or "Requested format is not available" in err_txt:
+                    log.warning("Retrying YouTube download with tv_samsung,web_safari,web clients for %s", transcript_id)
+                    fallback_cmd = [
+                        *base_cmd, "--cookies", str(cookie_path),
+                        "--extractor-args", "youtube:player_client=tv_samsung,web_safari,web",
+                        "-o", out_tmpl, "--print", "title", "--print", "after_move:filepath", url,
+                    ]
+                    result = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=300)
         if result.returncode != 0:
             err = (result.stderr or result.stdout).strip().splitlines()
             last = next((line for line in reversed(err) if line.strip()), "unknown error")
@@ -196,9 +201,8 @@ def recover_stale_transcripts() -> None:
                 log.info("Resuming interrupted transcript %s (%s)", t.id, t.filename)
                 threading.Thread(target=run_pipeline, args=(t.id,), daemon=True).start()
             elif source_url:
-                _set(db, t, status="downloading", error=None)
-                log.info("Resuming interrupted YouTube download %s (%s)", t.id, source_url)
-                threading.Thread(target=run_youtube_pipeline, args=(t.id, source_url), daemon=True).start()
+                # Never auto-restart YouTube downloads at boot so a memory spike cannot trigger a crash loop.
+                _set(db, t, status="failed", error="Download interrupted by server restart. Click Retry to download again.")
             else:
                 _set(db, t, status="failed", error="Interrupted by server restart and audio file is missing.")
     finally:
