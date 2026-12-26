@@ -87,26 +87,38 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
     stem = uuid.uuid4().hex
     out_tmpl = str(s.upload_dir / f"{stem}.%(ext)s")
     db = SessionLocal()
+    cookie_path: Path | None = None
     try:
         t = db.get(Transcript, transcript_id)
         if t is None:
             return
         _set(db, t, status="downloading", error=None)
-        result = subprocess.run(
-            [
-                "yt-dlp",
-                "--no-playlist",
-                "-f", "bestaudio[ext=m4a]/bestaudio",
-                "-x",  # extract audio (skips re-encoding when already m4a)
-                "--audio-format", "m4a",
-                "--max-filesize", f"{s.max_upload_mb}m",
+        cmd = [
+            "yt-dlp",
+            "--no-playlist",
+            "-f", "bestaudio[ext=m4a]/bestaudio",
+            "-x",  # extract audio (skips re-encoding when already m4a)
+            "--audio-format", "m4a",
+            "--max-filesize", f"{s.max_upload_mb}m",
+        ]
+        if s.yt_cookies:
+            cookie_path = s.upload_dir / f"{stem}.cookies.txt"
+            cookie_text = s.yt_cookies.replace("\\n", "\n").replace("\r\n", "\n")
+            cookie_path.write_text(cookie_text.rstrip("\n") + "\n", encoding="utf-8")
+            cmd.extend(["--cookies", str(cookie_path)])
+        else:
+            cmd.extend([
                 "--extractor-args", "youtube:player_client=android,web,default",
                 "--add-header", "User-Agent:com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
-                "-o", out_tmpl,
-                "--print", "title",
-                "--print", "after_move:filepath",
-                url,
-            ],
+            ])
+        cmd.extend([
+            "-o", out_tmpl,
+            "--print", "title",
+            "--print", "after_move:filepath",
+            url,
+        ])
+        result = subprocess.run(
+            cmd,
             capture_output=True,
             text=True,
             timeout=300,
@@ -144,6 +156,8 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
             _set(db, t, status="failed", error=msg[:1000])
         return
     finally:
+        if cookie_path is not None:
+            cookie_path.unlink(missing_ok=True)
         db.close()
 
     run_pipeline(transcript_id)

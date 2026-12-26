@@ -52,6 +52,7 @@ class Settings:
     relevance_threshold: float
     cors_origins: tuple[str, ...]
     cors_origin_regex: str
+    yt_cookies: str
     log_level: str
 
     @classmethod
@@ -78,6 +79,7 @@ class Settings:
             relevance_threshold=float(g("RELEVANCE_THRESHOLD", "0.68")),
             cors_origins=origins,
             cors_origin_regex=g("CORS_ORIGIN_REGEX", "").strip(),
+            yt_cookies=g("YT_COOKIES", "").strip(),
             log_level=g("LOG_LEVEL", "INFO").strip(),
         )
 
