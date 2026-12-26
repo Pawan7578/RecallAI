@@ -1,0 +1,47 @@
+databases:
+  - name: recallai-db
+    plan: basic-256mb # or 'free' for short-term testing
+    databaseName: recallai
+    user: recallai
+
+services:
+  - type: web
+    name: recallai-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: standard # 2 GB RAM (512 MB free/starter will OOM on PyTorch + e5-base)
+    healthCheckPath: /health
+    disk:
+      name: recallai-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: recallai-db
+          property: connectionString
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: TRANSCRIPTION_MODEL
+        value: gemini-3-flash-preview
+      - key: EMBEDDING_MODEL
+        value: intfloat/multilingual-e5-base
+      - key: EMBEDDING_DEVICE
+        value: cpu
+      - key: CHROMA_DIR
+        value: /data/chroma
+      - key: UPLOAD_DIR
+        value: /data/uploads
+      - key: EVAL_DIR
+        value: /data/eval
+      - key: HF_HOME
+        value: /data/hf_cache
+      - key: RELEVANCE_THRESHOLD
+        value: "0.68"
+      - key: MAX_UPLOAD_MB
+        value: "100"
+      - key: CORS_ORIGINS
+        value: "*"

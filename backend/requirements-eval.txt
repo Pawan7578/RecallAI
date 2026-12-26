@@ -1,0 +1,4 @@
+# Optional: only needed for the RAGAS evaluation pipeline
+ragas==0.2.15
+langchain-google-genai>=2.0,<3.0
+pandas>=2.0

@@ -1,0 +1,16 @@
+.env
+*.env.local
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+dist/
+backend/data/
+backend/evaluation/data/
+*.db
+.DS_Store
+.idea/
+.vscode/
+backend/chroma/
