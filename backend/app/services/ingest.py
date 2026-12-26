@@ -114,34 +114,35 @@ def run_youtube_pipeline(transcript_id: str, url: str) -> None:
         if t is None:
             return
         _set(db, t, status="downloading", error=None)
-        cmd = [
+        base_cmd = [
             "yt-dlp",
             "--no-playlist",
-            "-f", "bestaudio[ext=m4a]/bestaudio",
+            "-f", "bestaudio[ext=m4a]/bestaudio/best",
             "-x",  # extract audio (skips re-encoding when already m4a)
             "--audio-format", "m4a",
             "--max-filesize", f"{s.max_upload_mb}m",
         ]
         cookie_path, unlink_cookie = _write_cookies(s.upload_dir, stem, s.yt_cookies)
         if cookie_path is not None:
-            cmd.extend(["--cookies", str(cookie_path)])
+            cmd = [*base_cmd, "--cookies", str(cookie_path), "-o", out_tmpl, "--print", "title", "--print", "after_move:filepath", url]
         else:
-            cmd.extend([
+            cmd = [
+                *base_cmd,
                 "--extractor-args", "youtube:player_client=android,web,default",
                 "--add-header", "User-Agent:com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
-            ])
-        cmd.extend([
-            "-o", out_tmpl,
-            "--print", "title",
-            "--print", "after_move:filepath",
-            url,
-        ])
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
+                "-o", out_tmpl, "--print", "title", "--print", "after_move:filepath", url,
+            ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if result.returncode != 0 and cookie_path is not None:
+            err_txt = result.stderr or result.stdout
+            if "No player URL available" in err_txt or "Requested format is not available" in err_txt:
+                log.warning("Retrying YouTube download with tv_samsung,web_safari,web clients for %s", transcript_id)
+                fallback_cmd = [
+                    *base_cmd, "--cookies", str(cookie_path),
+                    "--extractor-args", "youtube:player_client=tv_samsung,web_safari,web",
+                    "-o", out_tmpl, "--print", "title", "--print", "after_move:filepath", url,
+                ]
+                result = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=300)
         if result.returncode != 0:
             err = (result.stderr or result.stdout).strip().splitlines()
             last = next((line for line in reversed(err) if line.strip()), "unknown error")
