@@ -82,18 +82,19 @@ def run_pipeline(transcript_id: str) -> None:
 
 
 def _write_cookies(upload_dir: Path, stem: str, raw: str) -> tuple[Path | None, bool]:
-    """Return (cookie_file_path, should_unlink). Supports Secret Files, raw Netscape text, or base64."""
+    """Return (writable_cookie_file, should_unlink). Copies Secret Files to /tmp so yt-dlp can update them."""
     secret = Path("/etc/secrets/yt_cookies.txt")
     if secret.is_file():
-        return secret, False
-    if not raw:
+        text = secret.read_text(encoding="utf-8")
+    elif raw:
+        text = raw.replace("\\n", "\n").replace("\r\n", "\n")
+        if "\t" not in text and not text.lstrip().startswith("#"):
+            try:
+                text = base64.b64decode(text).decode("utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+    else:
         return None, False
-    text = raw.replace("\\n", "\n").replace("\r\n", "\n")
-    if "\t" not in text and not text.lstrip().startswith("#"):
-        try:
-            text = base64.b64decode(text).decode("utf-8")
-        except Exception:  # noqa: BLE001
-            pass
     p = upload_dir / f"{stem}.cookies.txt"
     p.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
     return p, True
